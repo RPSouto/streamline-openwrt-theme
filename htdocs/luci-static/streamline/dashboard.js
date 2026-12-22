@@ -821,6 +821,12 @@
   }
 
   update();
-  timer = window.setInterval(update, 3000);
+  timer = window.setInterval(function () {
+    if (document.hidden) return;
+    update();
+  }, 3000);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) update();
+  });
   window.addEventListener('beforeunload', function () { window.clearInterval(timer); });
 }());

@@ -2,7 +2,7 @@
 'require baseclass';
 'require ui';
 
-const THEME_VERSION = '1.0.59-8';
+const THEME_VERSION = '1.0.59-9';
 const MOBILE_MEDIA_QUERY = '(max-width: 991px), (max-height: 550px) and (orientation: landscape)';
 const FONTS = {
   system: { title: 'System', description: 'Default interface font', family: 'Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' },
@@ -36,6 +36,7 @@ return baseclass.extend({
     this.loadWirelessEncryptionMap();
     this.setupClickToCopy();
     this.setupResponsiveTables();
+    this.setupTableEnhancements();
     ui.menu.load()
       .then((tree) => this.render(tree))
       .catch(() => {
@@ -1839,6 +1840,127 @@ return baseclass.extend({
     return items;
   },
 
+  getPinnedPages() {
+    try {
+      const raw = window.localStorage.getItem('streamline.pinned_pages');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      return [];
+    }
+  },
+
+  isPagePinned(path) {
+    if (!path) return false;
+    return this.getPinnedPages().some((p) => p && p.path === path);
+  },
+
+  togglePinPage(item) {
+    if (!item || !item.path) return false;
+    const pinned = this.getPinnedPages();
+    const idx = pinned.findIndex((p) => p && p.path === item.path);
+    let nowPinned = false;
+    if (idx !== -1) {
+      pinned.splice(idx, 1);
+      nowPinned = false;
+    } else {
+      pinned.unshift({ title: item.title, breadcrumb: item.breadcrumb || '', url: item.url, path: item.path });
+      if (pinned.length > 6) pinned.length = 6;
+      nowPinned = true;
+    }
+    try {
+      window.localStorage.setItem('streamline.pinned_pages', JSON.stringify(pinned));
+    } catch (e) {}
+    return nowPinned;
+  },
+
+  getRecentPages() {
+    try {
+      const raw = window.localStorage.getItem('streamline.recent_pages');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+      return [];
+    }
+  },
+
+  trackRecentPage(items) {
+    try {
+      const curPath = (this.getRequestPath && this.getRequestPath()) || '';
+      if (!curPath || !Array.isArray(items) || !items.length) return;
+      const match = items.find((it) => it.path === curPath);
+      if (!match) return;
+      let recent = this.getRecentPages().filter((p) => p && p.path !== match.path);
+      recent.unshift({ title: match.title, breadcrumb: match.breadcrumb || '', url: match.url, path: match.path });
+      if (recent.length > 5) recent.length = 5;
+      window.localStorage.setItem('streamline.recent_pages', JSON.stringify(recent));
+    } catch (e) {}
+  },
+
+  getQuickActions(items) {
+    const curPath = (this.getRequestPath && this.getRequestPath()) || '';
+    const curItem = Array.isArray(items) ? items.find((it) => it.path === curPath) : null;
+    const isLight = (this.getPreference('streamline.palette') || 'glinet') === 'light';
+    const actions = [];
+
+    if (curItem) {
+      const pinned = this.isPagePinned(curItem.path);
+      actions.push({
+        isAction: true,
+        title: pinned ? _('Unpin Current Page') : _('Pin Current Page'),
+        breadcrumb: curItem.title,
+        keywords: 'pin favorite star bookmark',
+        action: () => {
+          const added = this.togglePinPage(curItem);
+          if (typeof this.showToast === 'function')
+            this.showToast(added ? (_('Pinned: ') + curItem.title) : (_('Unpinned: ') + curItem.title), 'success');
+        }
+      });
+    }
+
+    actions.push({
+      isAction: true,
+      title: isLight ? _('Switch to Dark Mode') : _('Switch to Light Mode'),
+      breadcrumb: _('Appearance'),
+      keywords: 'theme dark light mode palette color',
+      action: () => {
+        const current = this.getPreference('streamline.palette') || 'glinet';
+        if (current === 'light') {
+          let prev = 'glinet';
+          try { prev = window.localStorage.getItem('streamline.prev_dark_palette') || 'glinet'; } catch (e) {}
+          if (!PALETTES[prev] || prev === 'light') prev = 'glinet';
+          this.applyPalette(prev);
+        } else {
+          try { window.localStorage.setItem('streamline.prev_dark_palette', current); } catch (e) {}
+          this.applyPalette('light');
+        }
+      }
+    });
+
+    actions.push({
+      isAction: true,
+      title: _('Appearance & Color Palettes'),
+      breadcrumb: _('Theme Settings'),
+      keywords: 'appearance palette font theme color glinet oled',
+      action: () => this.showPalettePicker()
+    });
+
+    actions.push({
+      isAction: true,
+      title: _('Check for Streamline Updates'),
+      breadcrumb: 'v' + THEME_VERSION,
+      keywords: 'update version github release check',
+      action: () => {
+        try { window.localStorage.removeItem('streamline.update_info'); } catch (e) {}
+        this.checkThemeUpdate();
+        if (typeof this.showToast === 'function')
+          this.showToast(_('Checking GitHub for Streamline updates...'), 'info');
+      }
+    });
+
+    return actions;
+  },
+
   openQuickSearch() {
     if (document.querySelector('.sl-search-dialog'))
       return;
@@ -1851,7 +1973,7 @@ return baseclass.extend({
     const input = E('input', {
       'type': 'search',
       'class': 'sl-search-input',
-      'placeholder': _('Search menus, settings, services...'),
+      'placeholder': _('Search menus, settings, actions...'),
       'autocomplete': 'off',
       'spellcheck': 'false'
     });
@@ -1881,37 +2003,56 @@ return baseclass.extend({
       dialog.remove();
     };
 
-    const renderResults = (query) => {
-      resultsContainer.innerHTML = '';
-      const q = (query || '').toLowerCase().trim();
-      if (!q) {
-        currentResults = items.slice(0, 10);
-        resultsContainer.appendChild(E('div', { 'class': 'sl-search-heading' }, [_('Popular Pages')]));
-      } else {
-        currentResults = items.filter(function (item) {
-          return item.title.toLowerCase().indexOf(q) !== -1 ||
-            item.breadcrumb.toLowerCase().indexOf(q) !== -1 ||
-            item.path.toLowerCase().indexOf(q) !== -1;
-        }).slice(0, 15);
+    const executeItem = (item) => {
+      close();
+      if (item.isAction && typeof item.action === 'function') {
+        item.action();
+      } else if (item.url) {
+        window.location.assign(item.url);
       }
+    };
 
-      if (!currentResults.length) {
-        resultsContainer.appendChild(E('div', { 'class': 'sl-search-empty' }, [_('No matching pages found.')]));
-        return;
-      }
+    const appendSection = (headingText, list) => {
+      if (!list || !list.length) return;
+      resultsContainer.appendChild(E('div', { 'class': 'sl-search-heading' }, [headingText]));
+      list.forEach((item) => {
+        const idx = currentResults.length;
+        currentResults.push(item);
+        const pinned = !item.isAction && this.isPagePinned(item.path);
+        const rightNodes = [];
+        if (!item.isAction && item.path) {
+          const pinBtn = E('button', {
+            'type': 'button',
+            'class': 'sl-search-pin' + (pinned ? ' is-pinned' : ''),
+            'title': pinned ? _('Unpin page') : _('Pin page'),
+            'aria-label': pinned ? _('Unpin page') : _('Pin page')
+          }, [pinned ? '\u2605' : '\u2606']);
+          pinBtn.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            this.togglePinPage(item);
+            renderResults(input.value);
+          });
+          rightNodes.push(pinBtn);
+        }
+        rightNodes.push(E('kbd', { 'class': 'sl-search-enter-hint' }, [item.isAction ? '\u26A1' : '\u21B5']));
 
-      activeIndex = 0;
-      currentResults.forEach((item, idx) => {
         const itemEl = E('a', {
-          'class': 'sl-search-item' + (idx === 0 ? ' active' : ''),
-          'href': item.url
+          'class': 'sl-search-item' + (idx === 0 ? ' active' : '') + (item.isAction ? ' is-action' : ''),
+          'href': item.isAction ? '#' : item.url
         }, [
           E('div', { 'class': 'sl-search-item-info' }, [
             E('div', { 'class': 'sl-search-item-title' }, [item.title]),
             item.breadcrumb ? E('div', { 'class': 'sl-search-item-crumb' }, [item.breadcrumb]) : E([])
           ]),
-          E('kbd', { 'class': 'sl-search-enter-hint' }, ['\u21B5'])
+          E('div', { 'class': 'sl-search-item-actions' }, rightNodes)
         ]);
+        itemEl.addEventListener('click', (ev) => {
+          if (item.isAction) {
+            ev.preventDefault();
+            executeItem(item);
+          }
+        });
         itemEl.addEventListener('mouseenter', () => {
           resultsContainer.querySelectorAll('.sl-search-item').forEach((el, i) => {
             el.classList.toggle('active', i === idx);
@@ -1920,6 +2061,43 @@ return baseclass.extend({
         });
         resultsContainer.appendChild(itemEl);
       });
+    };
+
+    const renderResults = (query) => {
+      resultsContainer.innerHTML = '';
+      currentResults = [];
+      activeIndex = 0;
+      const q = (query || '').toLowerCase().trim();
+      const quickActions = this.getQuickActions(items);
+
+      if (!q) {
+        const pinned = this.getPinnedPages();
+        const pinnedPaths = new Set(pinned.map((p) => p.path));
+        const recent = this.getRecentPages().filter((p) => !pinnedPaths.has(p.path)).slice(0, 4);
+
+        if (pinned.length) appendSection(_('Pinned Favorites'), pinned);
+        if (recent.length) appendSection(_('Recent Pages'), recent);
+        appendSection(_('Quick Actions'), quickActions);
+        appendSection(_('Popular Pages'), items.filter((it) => !pinnedPaths.has(it.path)).slice(0, 8));
+      } else {
+        const matchedActions = quickActions.filter((a) =>
+          a.title.toLowerCase().indexOf(q) !== -1 ||
+          (a.breadcrumb && a.breadcrumb.toLowerCase().indexOf(q) !== -1) ||
+          (a.keywords && a.keywords.toLowerCase().indexOf(q) !== -1)
+        );
+        const matchedPages = items.filter((item) =>
+          item.title.toLowerCase().indexOf(q) !== -1 ||
+          item.breadcrumb.toLowerCase().indexOf(q) !== -1 ||
+          item.path.toLowerCase().indexOf(q) !== -1
+        ).slice(0, 15);
+
+        if (matchedActions.length) appendSection(_('Quick Actions'), matchedActions);
+        if (matchedPages.length) appendSection(_('Pages'), matchedPages);
+      }
+
+      if (!currentResults.length) {
+        resultsContainer.appendChild(E('div', { 'class': 'sl-search-empty' }, [_('No matching pages or actions found.')]));
+      }
     };
 
     input.addEventListener('input', () => {
@@ -1945,8 +2123,7 @@ return baseclass.extend({
       } else if (e.key === 'Enter') {
         e.preventDefault();
         if (currentResults[activeIndex]) {
-          close();
-          window.location.assign(currentResults[activeIndex].url);
+          executeItem(currentResults[activeIndex]);
         }
       } else if (e.key === 'Escape') {
         e.preventDefault();
@@ -1965,6 +2142,7 @@ return baseclass.extend({
 
   setupQuickSearch(tree) {
     this.searchIndex = this.buildSearchIndex(tree);
+    this.trackRecentPage(this.searchIndex);
 
     window.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
@@ -2588,5 +2766,218 @@ return baseclass.extend({
 
     document.addEventListener('touchend', endTouch, { passive: true });
     document.addEventListener('touchcancel', endTouch, { passive: true });
+  },
+
+  lookupMacVendor(mac) {
+    if (!mac || typeof mac !== 'string') return '';
+    const norm = mac.trim().toUpperCase().replace(/-/g, ':');
+    const m = norm.match(/^([0-9A-F]{2}):([0-9A-F]{2}):([0-9A-F]{2}):[0-9A-F]{2}:[0-9A-F]{2}:[0-9A-F]{2}$/);
+    if (!m) return '';
+    const prefix = m[1] + ':' + m[2] + ':' + m[3];
+    const OUI_VENDORS = {
+      // Apple
+      '00:1C:B3': 'Apple', '00:25:00': 'Apple', '00:26:BB': 'Apple', '04:0C:CE': 'Apple',
+      '14:10:9F': 'Apple', '28:CF:E9': 'Apple', '3C:07:54': 'Apple', '40:A6:D9': 'Apple',
+      '5C:F9:38': 'Apple', '68:5B:35': 'Apple', '70:56:81': 'Apple', '78:31:C1': 'Apple',
+      '84:38:35': 'Apple', '8C:85:90': 'Apple', '98:01:A7': 'Apple', 'A4:83:E7': 'Apple',
+      'AC:BC:32': 'Apple', 'BC:52:B7': 'Apple', 'C8:2A:14': 'Apple', 'D0:03:4B': 'Apple',
+      'DC:2B:2A': 'Apple', 'F0:18:98': 'Apple', 'F4:5C:89': 'Apple',
+      // Samsung
+      '00:12:FB': 'Samsung', '00:15:99': 'Samsung', '00:24:54': 'Samsung', '18:3A:2D': 'Samsung',
+      '28:39:5E': 'Samsung', '34:23:BA': 'Samsung', '50:01:BB': 'Samsung', '5C:3C:27': 'Samsung',
+      '78:47:1D': 'Samsung', '84:25:DB': 'Samsung', '94:35:0A': 'Samsung', 'A0:82:1F': 'Samsung',
+      'B4:79:A7': 'Samsung', 'CC:07:AB': 'Samsung', 'D0:22:BE': 'Samsung', 'E4:92:FB': 'Samsung',
+      // Intel
+      '00:1B:21': 'Intel', '00:1E:67': 'Intel', '00:21:6A': 'Intel', '00:24:D7': 'Intel',
+      '18:5E:0F': 'Intel', '34:02:86': 'Intel', '48:51:B7': 'Intel', '5C:E0:C5': 'Intel',
+      '68:05:CA': 'Intel', '7C:B2:7D': 'Intel', '80:86:F2': 'Intel', '8C:8D:28': 'Intel',
+      'A0:36:9F': 'Intel', 'B4:6B:FC': 'Intel', 'D4:3B:04': 'Intel', 'F4:8C:50': 'Intel',
+      // Espressif / IoT / Shelly / Tuya / Hue
+      '18:FE:34': 'Espressif', '24:0A:C4': 'Espressif', '24:6F:28': 'Espressif', '30:AE:A4': 'Espressif',
+      '3C:71:BF': 'Espressif', '40:F5:20': 'Espressif', '4C:11:AE': 'Espressif', '5C:CF:7F': 'Espressif',
+      '60:01:94': 'Espressif', '84:0D:8E': 'Espressif', '84:CC:A8': 'Espressif', 'A4:CF:12': 'Espressif',
+      'BC:DD:C2': 'Espressif', 'C8:2B:96': 'Espressif', 'CC:50:E3': 'Espressif', 'DC:4F:22': 'Espressif',
+      'EC:FA:BC': 'Espressif', '00:17:88': 'Philips Hue', 'EC:B5:FA': 'Philips Hue',
+      // Raspberry Pi
+      'B8:27:EB': 'Raspberry Pi', 'DC:A6:32': 'Raspberry Pi', 'E4:5F:01': 'Raspberry Pi',
+      '28:CD:C1': 'Raspberry Pi', 'D8:3A:DD': 'Raspberry Pi', '2C:CF:67': 'Raspberry Pi',
+      // Networking: GL.iNet, Cudy, Ubiquiti, TP-Link, MikroTik, ASUS, Synology, QNAP
+      '94:83:C4': 'GL.iNet', 'E4:95:6E': 'GL.iNet',
+      '80:AF:CA': 'Cudy', '3C:6A:D2': 'Cudy',
+      '00:15:6D': 'Ubiquiti', '00:27:22': 'Ubiquiti', '18:E8:29': 'Ubiquiti', '24:5A:4C': 'Ubiquiti',
+      '44:D9:E7': 'Ubiquiti', '68:D7:9A': 'Ubiquiti', '74:83:C2': 'Ubiquiti', '78:8A:20': 'Ubiquiti',
+      '80:2A:A8': 'Ubiquiti', 'B4:FB:E4': 'Ubiquiti', 'DC:9F:DB': 'Ubiquiti', 'FC:EC:DA': 'Ubiquiti',
+      '00:23:CD': 'TP-Link', '14:CC:20': 'TP-Link', '50:C7:BF': 'TP-Link', '60:E3:27': 'TP-Link',
+      '98:DA:C4': 'TP-Link', 'B0:4E:26': 'TP-Link', 'C0:25:E9': 'TP-Link', 'E8:94:F6': 'TP-Link',
+      '00:0C:42': 'MikroTik', '4C:5E:0C': 'MikroTik', '64:D1:54': 'MikroTik', 'B8:69:F4': 'MikroTik',
+      'CC:2D:E0': 'MikroTik', 'D4:CA:6D': 'MikroTik', 'DC:2C:6E': 'MikroTik',
+      '04:92:26': 'ASUS', '10:BF:48': 'ASUS', '2C:56:DC': 'ASUS', '38:D5:47': 'ASUS',
+      '00:11:32': 'Synology', '90:09:D0': 'Synology', '24:5E:BE': 'QNAP',
+      // Consumer: Google, Amazon, Sony, Microsoft, Xiaomi, Nintendo, LG, Sonos, Dell, HP, Lenovo, Realtek
+      '00:1A:11': 'Google', '3C:5A:B4': 'Google', '54:60:09': 'Google', '94:EB:2C': 'Google', 'F4:F5:D8': 'Google',
+      '0C:47:C9': 'Amazon', '44:65:0D': 'Amazon', '68:54:FD': 'Amazon', '74:C2:46': 'Amazon', 'FC:65:DE': 'Amazon',
+      '00:04:1F': 'Sony', '00:1D:BA': 'Sony', '28:0D:FC': 'Sony', '70:9E:29': 'Sony', 'FC:0F:E6': 'Sony',
+      '00:50:F2': 'Microsoft', '28:18:78': 'Microsoft', '60:45:BD': 'Microsoft', '7C:1E:52': 'Microsoft',
+      '0C:1D:AF': 'Xiaomi', '28:6C:07': 'Xiaomi', '34:CE:00': 'Xiaomi', '64:09:80': 'Xiaomi', '78:11:DC': 'Xiaomi',
+      '00:1F:32': 'Nintendo', '58:BD:A3': 'Nintendo', '7C:BB:8A': 'Nintendo', '98:B6:E9': 'Nintendo',
+      '00:1E:75': 'LG', '10:F9:6F': 'LG', '34:4D:F7': 'LG', 'A8:23:FE': 'LG',
+      '00:0E:58': 'Sonos', '5C:AA:FD': 'Sonos', '78:28:CA': 'Sonos', '94:9F:3E': 'Sonos',
+      '00:14:22': 'Dell', '18:03:73': 'Dell', 'B0:83:FE': 'Dell', 'D4:BE:D9': 'Dell',
+      '00:1A:4B': 'HP', '3C:D9:2B': 'HP', '70:5A:0F': 'HP', 'D4:C9:EF': 'HP',
+      '00:21:CC': 'Lenovo', '28:D2:44': 'Lenovo', '54:EE:75': 'Lenovo', '98:FA:9B': 'Lenovo',
+      '00:E0:4C': 'Realtek', '52:54:00': 'QEMU / VM', '00:0C:29': 'VMware', '00:50:56': 'VMware', '08:00:27': 'VirtualBox'
+    };
+    if (OUI_VENDORS[prefix]) return OUI_VENDORS[prefix];
+    // Detect locally-administered / randomized MAC (iOS/Android Private Wi-Fi Address)
+    const firstByte = parseInt(m[1], 16);
+    if (!isNaN(firstByte) && (firstByte & 0x02) !== 0 && (firstByte & 0x01) === 0) {
+      return 'Private';
+    }
+    return '';
+  },
+
+  classifySignalDbm(dbm) {
+    const val = Number(dbm);
+    if (!isFinite(val) || val >= 0 || val < -120) return null;
+    if (val >= -60) return { level: 'excellent', bars: 4, label: 'Excellent' };
+    if (val >= -72) return { level: 'good', bars: 3, label: 'Good' };
+    if (val >= -80) return { level: 'fair', bars: 2, label: 'Fair' };
+    return { level: 'weak', bars: 1, label: 'Weak' };
+  },
+
+  enhanceSignalMeters(root) {
+    const scope = root || document.querySelector('#maincontent');
+    if (!scope) return;
+    const cells = scope.querySelectorAll('#wifi_assoclist_table .td, .assoclist .td, .table .td, table td');
+    cells.forEach((cell) => {
+      if (cell.getAttribute('data-sl-signal') === '1' || cell.querySelector('.sl-signal-bars')) return;
+      if (cell.closest('.modal, .cbi-tooltip, #streamline-overview-summary, #streamline-ports-summary')) return;
+      const text = (cell.textContent || '').trim();
+      if (!text || text.length > 48) return;
+      const match = text.match(/(-\d{2,3})\s*dBm/i);
+      if (!match) return;
+      const info = this.classifySignalDbm(parseInt(match[1], 10));
+      if (!info) return;
+
+      cell.setAttribute('data-sl-signal', '1');
+      const meter = document.createElement('span');
+      meter.className = 'sl-signal-bars sl-sig-' + info.level;
+      meter.setAttribute('title', info.label + ' (' + match[1] + ' dBm)');
+      meter.setAttribute('aria-hidden', 'true');
+      meter.innerHTML = '<i></i><i></i><i></i><i></i>';
+      cell.insertBefore(meter, cell.firstChild);
+    });
+  },
+
+  enhanceMacVendors(root) {
+    const scope = root || document.querySelector('#maincontent');
+    if (!scope) return;
+    const cells = scope.querySelectorAll(
+      '#status_leases .td, #status_leases6 .td, .leases .td, .leases6 .td, #wifi_assoclist_table .td, .assoclist .td, .table .td, table td'
+    );
+    const macRe = /\b([0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5})\b/;
+    cells.forEach((cell) => {
+      if (cell.getAttribute('data-sl-vendor') === '1' || cell.querySelector('.sl-vendor-tag')) return;
+      if (cell.closest('.modal, .cbi-tooltip, form .cbi-value-field, #streamline-overview-summary, #streamline-ports-summary')) return;
+      if (cell.querySelector('input, select, textarea, button')) return;
+      const text = (cell.textContent || '').trim();
+      if (!text || text.length > 64) return;
+      const m = text.match(macRe);
+      if (!m) return;
+      const vendor = this.lookupMacVendor(m[1]);
+      if (!vendor) return;
+
+      cell.setAttribute('data-sl-vendor', '1');
+      const badge = document.createElement('span');
+      badge.className = 'sl-vendor-tag' + (vendor === 'Private' ? ' is-private' : '');
+      badge.textContent = vendor;
+      badge.setAttribute('title', vendor === 'Private' ? _('Randomized / Private MAC address') : _('Vendor: ') + vendor);
+      cell.appendChild(badge);
+    });
+  },
+
+  enhanceTableFilters(root) {
+    const scope = root || document.querySelector('#maincontent');
+    if (!scope) return;
+    const tables = scope.querySelectorAll('table.table, div.table, .cbi-section-table');
+    tables.forEach((tbl) => {
+      if (tbl.closest('.modal, .cbi-tooltip, #streamline-overview-summary, #streamline-ports-summary')) return;
+      if (tbl.closest('[data-page*="realtime"]') || tbl.querySelector('polyline')) return;
+      // Skip 2-column key-value info tables (like System info table on Overview)
+      const dataRows = Array.from(tbl.querySelectorAll(':scope > .tr:not(.table-titles):not(.cbi-section-table-titles):not(.placeholder), :scope > tbody > tr:not(.table-titles):not(.cbi-section-table-titles):not(.placeholder)'));
+      if (dataRows.length < 4) return;
+      const firstRowCells = dataRows[0].querySelectorAll(':scope > .td, :scope > td');
+      if (firstRowCells.length < 3) return;
+      if (tbl.querySelector('.cbi-progressbar')) return;
+
+      const host = tbl.parentElement;
+      if (!host) return;
+
+      let bar = tbl.previousElementSibling;
+      if (!bar || !bar.classList || !bar.classList.contains('sl-table-filter')) {
+        bar = document.createElement('div');
+        bar.className = 'sl-table-filter';
+        const input = document.createElement('input');
+        input.type = 'search';
+        input.className = 'sl-table-filter-input';
+        input.placeholder = _('Filter table (host, IP, MAC, vendor)...');
+        input.setAttribute('autocomplete', 'off');
+        input.setAttribute('spellcheck', 'false');
+
+        const count = document.createElement('span');
+        count.className = 'sl-table-filter-count';
+        count.textContent = dataRows.length + ' ' + _('rows');
+
+        const applyFilter = () => {
+          const q = (input.value || '').trim().toLowerCase();
+          const currentRows = Array.from(tbl.querySelectorAll(':scope > .tr:not(.table-titles):not(.cbi-section-table-titles):not(.placeholder), :scope > tbody > tr:not(.table-titles):not(.cbi-section-table-titles):not(.placeholder)'));
+          let visible = 0;
+          currentRows.forEach((row) => {
+            const match = !q || (row.textContent || '').toLowerCase().indexOf(q) !== -1;
+            row.style.display = match ? '' : 'none';
+            if (match) visible++;
+          });
+          count.textContent = q ? (visible + ' / ' + currentRows.length) : (currentRows.length + ' ' + _('rows'));
+        };
+
+        input.addEventListener('input', applyFilter);
+        bar._applyFilter = applyFilter;
+        bar.appendChild(input);
+        bar.appendChild(count);
+        host.insertBefore(bar, tbl);
+      } else if (typeof bar._applyFilter === 'function') {
+        bar._applyFilter();
+      }
+    });
+  },
+
+  setupTableEnhancements() {
+    let debounceTimer = null;
+    const run = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const main = document.querySelector('#maincontent');
+      if (!main) return;
+      this.enhanceSignalMeters(main);
+      this.enhanceMacVendors(main);
+      this.enhanceTableFilters(main);
+    };
+
+    const schedule = () => {
+      if (debounceTimer) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(run, 180);
+    };
+
+    if (typeof document !== 'undefined') {
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', schedule);
+      } else {
+        schedule();
+      }
+      const main = document.querySelector('#maincontent') || document.body;
+      if (main && typeof MutationObserver !== 'undefined') {
+        const obs = new MutationObserver(schedule);
+        obs.observe(main, { childList: true, subtree: true });
+      }
+    }
   }
 });

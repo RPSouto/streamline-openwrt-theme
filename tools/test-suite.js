@@ -134,13 +134,13 @@ const control = fs.readFileSync(path.join(rootDir, 'packaging/control'), 'utf8')
 const swJs = fs.readFileSync(path.join(rootDir, 'htdocs/streamline-sw.js'), 'utf8');
 const buildIpk = fs.readFileSync(path.join(rootDir, 'build-ipk.sh'), 'utf8');
 
-assert(makefile.includes('PKG_VERSION:=1.0.59') && makefile.includes('PKG_RELEASE:=8'), 'Makefile PKG_VERSION is 1.0.59 and PKG_RELEASE is 8');
-assert(control.includes('Version: 1.0.59-8'), 'packaging/control Version is 1.0.59-8');
-assert(buildIpk.includes('1.0.59-8'), 'build-ipk.sh default target is 1.0.59-8');
-assert(menuJs.includes("THEME_VERSION = '1.0.59-8'"), 'menu-streamline-v21.js THEME_VERSION is 1.0.59-8');
-assert(swJs.includes('streamline-static-v59-8'), 'streamline-sw.js CACHE_NAME matches v59-8');
-assert(headerHtm.includes('?v=1.0.59.8'), 'header.htm asset query param matches v1.0.59.8');
-assert(headerUt.includes('?v=1.0.59.8'), 'header.ut asset query param matches v1.0.59.8');
+assert(makefile.includes('PKG_VERSION:=1.0.59') && makefile.includes('PKG_RELEASE:=9'), 'Makefile PKG_VERSION is 1.0.59 and PKG_RELEASE is 9');
+assert(control.includes('Version: 1.0.59-9'), 'packaging/control Version is 1.0.59-9');
+assert(buildIpk.includes('1.0.59-9'), 'build-ipk.sh default target is 1.0.59-9');
+assert(menuJs.includes("THEME_VERSION = '1.0.59-9'"), 'menu-streamline-v21.js THEME_VERSION is 1.0.59-9');
+assert(swJs.includes('streamline-static-v59-9'), 'streamline-sw.js CACHE_NAME matches v59-9');
+assert(headerHtm.includes('?v=1.0.59.9'), 'header.htm asset query param matches v1.0.59.9');
+assert(headerUt.includes('?v=1.0.59.9'), 'header.ut asset query param matches v1.0.59.9');
 
 // Test 8: Verify postinst does not kill active LuCI connections
 console.log('\n8. Verifying postinst does not abort LuCI web uploads...');
@@ -699,12 +699,12 @@ const isNewerVersionMatch = menuJs.match(/isNewerVersion\s*\([^)]*\)\s*\{[\s\S]*
 assert(isNewerVersionMatch !== null, 'Extracted isNewerVersion implementation for unit testing');
 if (isNewerVersionMatch) {
   const isNewerVersion = new Function('return function ' + isNewerVersionMatch[0].replace(/,\s*$/, ''))();
-  assert(isNewerVersion('1.0.59-8', 'v1.0.59-8') === false, 'isNewerVersion recognizes equal versions (false)');
-  assert(isNewerVersion('1.0.59-8', 'v1.0.59-9') === true, 'isNewerVersion recognizes bump in release number (true)');
-  assert(isNewerVersion('1.0.59-8', 'v1.0.60') === true, 'isNewerVersion recognizes bump in patch version (true)');
-  assert(isNewerVersion('1.0.59-8', 'v2.0.0') === true, 'isNewerVersion recognizes bump in major version (true)');
-  assert(isNewerVersion('1.0.59-8', 'v1.0.59-7') === false, 'isNewerVersion recognizes older version (false)');
-  assert(isNewerVersion('1.0.59-8', 'v1.0.58-13') === false, 'isNewerVersion recognizes older version 1.0.58-13 (false)');
+  assert(isNewerVersion('1.0.59-9', 'v1.0.59-9') === false, 'isNewerVersion recognizes equal versions (false)');
+  assert(isNewerVersion('1.0.59-9', 'v1.0.59-10') === true, 'isNewerVersion recognizes bump in release number (true)');
+  assert(isNewerVersion('1.0.59-9', 'v1.0.60') === true, 'isNewerVersion recognizes bump in patch version (true)');
+  assert(isNewerVersion('1.0.59-9', 'v2.0.0') === true, 'isNewerVersion recognizes bump in major version (true)');
+  assert(isNewerVersion('1.0.59-9', 'v1.0.59-8') === false, 'isNewerVersion recognizes older version (false)');
+  assert(isNewerVersion('1.0.59-9', 'v1.0.58-13') === false, 'isNewerVersion recognizes older version 1.0.58-13 (false)');
 }
 assert(menuJs.includes('const CACHE_TTL_MS = 15 * 60 * 1000;'),
   'menu-streamline-v21.js uses 15-minute update cache TTL');
@@ -786,6 +786,46 @@ if (parseSpeedMatch) {
   assert(realParsePortSpeed(1000) === 1000, 'parsePortSpeed accepts 1000');
   assert(realParsePortSpeed(2500) === 2500, 'parsePortSpeed accepts 2500');
   assert(realParsePortSpeed(10000) === 10000, 'parsePortSpeed accepts 10000');
+}
+
+// Test 30: Verifying lightweight UX enhancements (Wi-Fi signal bars, OUI tags, table filter, Ctrl+K actions/pins/recents, Page Visibility)
+console.log('\n30. Verifying lightweight UX enhancements...');
+assert(menuJs.includes('setupTableEnhancements()') && menuJs.includes('this.setupTableEnhancements()'),
+  'menu-streamline-v21.js initializes setupTableEnhancements() in __init__');
+assert(menuJs.includes('enhanceSignalMeters(') && menuJs.includes('classifySignalDbm('),
+  'menu-streamline-v21.js implements Wi-Fi signal bars classification and injection');
+assert(menuJs.includes('enhanceMacVendors(') && menuJs.includes('lookupMacVendor('),
+  'menu-streamline-v21.js implements offline Mini-OUI MAC vendor detection');
+assert(menuJs.includes('enhanceTableFilters(') && menuJs.includes('sl-table-filter-input'),
+  'menu-streamline-v21.js implements instant client-side table filtering');
+assert(menuJs.includes('getPinnedPages()') && menuJs.includes('getRecentPages()') && menuJs.includes('getQuickActions('),
+  'menu-streamline-v21.js implements Ctrl+K pinned favorites, recent pages, and quick actions');
+assert(dashboardJs.includes('visibilitychange') && dashboardJs.includes('document.hidden'),
+  'dashboard.js pauses background polling via Page Visibility API when tab is hidden');
+assert(cascadeCss.includes('.sl-signal-bars') && cascadeCss.includes('.sl-vendor-tag') && cascadeCss.includes('.sl-table-filter') && cascadeCss.includes('.sl-search-pin'),
+  'cascade.css styles Wi-Fi signal bars, OUI vendor tags, table filter bar, and Ctrl+K pin button');
+
+// Unit-test lookupMacVendor and classifySignalDbm
+const lookupMatch = menuJs.match(/lookupMacVendor\s*\([^)]*\)\s*\{[\s\S]*?\n  \},/);
+assert(lookupMatch !== null, 'Extracted lookupMacVendor for unit testing');
+if (lookupMatch) {
+  const lookupMacVendor = new Function('return function ' + lookupMatch[0].replace(/,\s*$/, ''))();
+  assert(lookupMacVendor('94:83:c4:a7:bb:38') === 'GL.iNet', 'lookupMacVendor identifies GL.iNet OUI');
+  assert(lookupMacVendor('80:af:ca:11:22:33') === 'Cudy', 'lookupMacVendor identifies Cudy OUI');
+  assert(lookupMacVendor('b8:27:eb:12:34:56') === 'Raspberry Pi', 'lookupMacVendor identifies Raspberry Pi OUI');
+  assert(lookupMacVendor('da:11:22:33:44:55') === 'Private', 'lookupMacVendor identifies locally-administered Private MAC');
+  assert(lookupMacVendor('invalid') === '', 'lookupMacVendor handles invalid input safely');
+}
+
+const sigMatch = menuJs.match(/classifySignalDbm\s*\([^)]*\)\s*\{[\s\S]*?\n  \},/);
+assert(sigMatch !== null, 'Extracted classifySignalDbm for unit testing');
+if (sigMatch) {
+  const classifySignalDbm = new Function('return function ' + sigMatch[0].replace(/,\s*$/, ''))();
+  assert(classifySignalDbm(-50).level === 'excellent', 'classifySignalDbm classifies -50 dBm as excellent');
+  assert(classifySignalDbm(-68).level === 'good', 'classifySignalDbm classifies -68 dBm as good');
+  assert(classifySignalDbm(-77).level === 'fair', 'classifySignalDbm classifies -77 dBm as fair');
+  assert(classifySignalDbm(-86).level === 'weak', 'classifySignalDbm classifies -86 dBm as weak');
+  assert(classifySignalDbm(0) === null, 'classifySignalDbm rejects invalid 0 dBm');
 }
 
 // Summary
